@@ -1,33 +1,36 @@
+import os
 import telebot
 from telebot import types
 
-TOKEN = "8541101500:AAFL29JuEfwlJsFY1paWb7VDBGDcuxB3yHU"
+# ===== Переменная окружения для токена =====
+TOKEN = os.getenv("TOKEN")
 ADMIN_ID = 1843542735
+
 bot = telebot.TeleBot(TOKEN)
 
-users = {}
-waiting_queue = []
-active_chats = {}
+# ===== Данные пользователей =====
+users = {}           # user_id -> данные
+waiting_queue = []   # очередь ожидания
+active_chats = {}    # user_id -> partner_id
 
+# ===== Настройки бота =====
 genders = ["Мужской ♂️", "Женский ♀️"]
 ages = list(range(7, 100))
 interests = ["⚽ Спорт", "🎵 Музыка", "🎬 Кино", "📚 Книги", "✈️ Путешествия", "🎮 Игры", "💻 Технологии", "🍕 Еда"]
 
-# ===== Главное меню =====
+# ===== Меню =====
 def main_menu_markup():
     menu = types.ReplyKeyboardMarkup(resize_keyboard=True)
     menu.add("👤 Новый собеседник")
     menu.add("⚙ Настройки", "📢 Информация")
     return menu
 
-# ===== Меню Настроек =====
 def settings_menu_markup():
     menu = types.ReplyKeyboardMarkup(resize_keyboard=True)
     menu.add("📝 Изменить пол", "🎂 Изменить возраст")
     menu.add("💖 Изменить интересы", "🔙 Назад")
     return menu
 
-# ===== Меню Информации =====
 def info_menu_markup():
     menu = types.ReplyKeyboardMarkup(resize_keyboard=True)
     menu.add("🔙 Назад")
@@ -48,15 +51,10 @@ def start(message):
 def handle_gender(message):
     users[message.from_user.id]['gender'] = message.text
     bot.send_message(ADMIN_ID, f"{message.from_user.full_name} выбрал пол: {message.text}")
-    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
-    row = []
+
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=5, one_time_keyboard=True)
     for age in ages:
-        row.append(types.KeyboardButton(str(age)))
-        if len(row) == 10:
-            markup.row(*row)
-            row = []
-    if row:
-        markup.row(*row)
+        markup.add(str(age))
     bot.send_message(message.chat.id, "🎂 Выбери свой возраст:", reply_markup=markup)
 
 # ===== Возраст =====
@@ -64,6 +62,7 @@ def handle_gender(message):
 def handle_age(message):
     users[message.from_user.id]['age'] = int(message.text)
     bot.send_message(ADMIN_ID, f"{message.from_user.full_name} выбрал возраст: {message.text}")
+
     markup = types.InlineKeyboardMarkup(row_width=2)
     buttons = [types.InlineKeyboardButton(text=i, callback_data=f"interest_{i}") for i in interests]
     markup.add(*buttons)
@@ -74,25 +73,27 @@ def handle_age(message):
 def handle_interest(call):
     user_id = call.from_user.id
     interest = call.data.split("_")[1]
+
     if 'interests' not in users[user_id]:
         users[user_id]['interests'] = []
     if interest not in users[user_id]['interests']:
         users[user_id]['interests'].append(interest)
 
     interests_list = users[user_id]['interests']
-    text = ""
-    for i in range(0, len(interests_list), 2):
-        text += " | ".join(interests_list[i:i+2]) + "\n"
-
+    text = " | ".join(interests_list)
     bot.send_message(call.message.chat.id,
                      f"🎯 Выбраны интересы:\n{text}\nНажми 👤 Новый собеседник чтобы найти собеседника 🤝",
                      reply_markup=main_menu_markup())
-    bot.send_message(ADMIN_ID, f"{call.from_user.full_name} выбрал интересы:\n{text}")
+    bot.send_message(ADMIN_ID, f"{call.from_user.full_name} выбрал интересы: {text}")
 
 # ===== Новый собеседник =====
 @bot.message_handler(func=lambda m: m.text == "👤 Новый собеседник")
 def new_partner(message):
     user_id = message.from_user.id
+    if 'gender' not in users[user_id] or 'age' not in users[user_id] or 'interests' not in users[user_id]:
+        bot.send_message(user_id, "❌ Сначала выберите пол, возраст и интересы!")
+        return
+
     if user_id in active_chats:
         bot.send_message(message.chat.id, "💬 Вы уже в чате!")
         return
@@ -122,9 +123,7 @@ def cancel_wait(message):
     user_id = message.from_user.id
     if user_id in waiting_queue:
         waiting_queue.remove(user_id)
-        remove_markup = types.ReplyKeyboardRemove()
-        bot.send_message(message.chat.id, "✅ Поиск собеседника отменён", reply_markup=remove_markup)
-        bot.send_message(message.chat.id, "Вы в главном меню:", reply_markup=main_menu_markup())
+        bot.send_message(message.chat.id, "✅ Поиск собеседника отменён", reply_markup=main_menu_markup())
         bot.send_message(ADMIN_ID, f"{message.from_user.full_name} отменил поиск собеседника")
     else:
         bot.send_message(message.chat.id, "⛔ Вы не в очереди ожидания", reply_markup=main_menu_markup())
@@ -135,12 +134,10 @@ def chat_handler(message):
     user_id = message.from_user.id
     text = message.text
 
-    # Завершить диалог
     if text == "🛑 Закончить диалог":
         stop_chat(user_id)
         return
 
-    # Переписка с собеседником
     if user_id in active_chats:
         partner_id = active_chats[user_id]
         try:
@@ -177,15 +174,9 @@ def handle_settings(message):
             markup.add(g)
         bot.send_message(user_id, "Выберите новый пол:", reply_markup=markup)
     elif message.text == "🎂 Изменить возраст":
-        markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
-        row = []
+        markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=5, one_time_keyboard=True)
         for age in ages:
-            row.append(types.KeyboardButton(str(age)))
-            if len(row) == 10:
-                markup.row(*row)
-                row = []
-        if row:
-            markup.row(*row)
+            markup.add(str(age))
         bot.send_message(user_id, "Выберите новый возраст:", reply_markup=markup)
     elif message.text == "💖 Изменить интересы":
         markup = types.InlineKeyboardMarkup(row_width=2)
@@ -205,13 +196,11 @@ def stop_chat(user_id):
     if user_id in active_chats:
         partner_id = active_chats.pop(user_id)
         active_chats.pop(partner_id, None)
-        remove_markup = types.ReplyKeyboardRemove()
-        bot.send_message(user_id, "✅ Диалог завершён", reply_markup=remove_markup)
-        bot.send_message(partner_id, "✅ Диалог завершён", reply_markup=remove_markup)
-        bot.send_message(user_id, "Вы в главном меню:", reply_markup=main_menu_markup())
-        bot.send_message(partner_id, "Вы в главном меню:", reply_markup=main_menu_markup())
+        bot.send_message(user_id, "✅ Диалог завершён", reply_markup=main_menu_markup())
+        bot.send_message(partner_id, "✅ Диалог завершён", reply_markup=main_menu_markup())
         bot.send_message(ADMIN_ID, f"Диалог между {user_id} и {partner_id} завершен")
     else:
         bot.send_message(user_id, "❌ Вы не находитесь в чате", reply_markup=main_menu_markup())
 
+# ===== Запуск бота =====
 bot.polling()
